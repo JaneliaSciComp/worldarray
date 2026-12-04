@@ -35,6 +35,8 @@ PROBE_KEYS = ("zarr.json", ".zarray", ".zgroup", "info", "attributes.json")
 
 _SCHEME = re.compile(r"^(s3|gs|http|https|file|memory)://")
 _REMOTE = ("s3://", "gs://", "http://", "https://")
+# a Windows drive's root, as normalize_path writes it: the one local path ending in a slash
+_DRIVE_ROOT = re.compile(r"^[A-Za-z]:/$")
 
 # the Retry that documents and opens wait under: the policy of the public call they serve
 _documents_retry: contextvars.ContextVar[Retry | None] = contextvars.ContextVar(
@@ -47,14 +49,20 @@ _documents_retry: contextvars.ContextVar[Retry | None] = contextvars.ContextVar(
 
 
 def normalize_path(path: str) -> str:
-    """``precomputed://`` dropped, trailing slashes dropped, a local path made absolute."""
+    """``precomputed://`` dropped, trailing slashes dropped, a local path made absolute.
+
+    A Windows path comes back with forward slashes (``D:/data/a.zarr``), which Windows and
+    tensorstore both read: everything here, and every key tensorstore appends, splits and
+    joins on ``/``. A drive's root keeps its slash (``D:/``): ``D:`` alone is the drive's
+    current directory."""
     path = str(path)
     if path.startswith(PRECOMPUTED_PREFIX):
         path = path[len(PRECOMPUTED_PREFIX) :]
-    path = path.rstrip("/") or "/"
-    if not _SCHEME.match(path):
-        path = os.path.abspath(path)
-    return path
+    if _SCHEME.match(path):
+        return path.rstrip("/")
+    if os.sep == "/":
+        return os.path.abspath(path.rstrip("/") or "/")
+    return os.path.abspath(path).replace(os.sep, "/")  # abspath drops a trailing separator itself
 
 
 def is_remote(path: str) -> bool:
@@ -62,14 +70,17 @@ def is_remote(path: str) -> bool:
 
 
 def parent(path: str) -> str | None:
-    """The containing directory or URL prefix; None at a root (``/``, ``s3://bucket``)."""
+    """The containing directory or URL prefix; None at a root (``/``, ``D:/``, ``s3://bucket``)."""
     path = normalize_path(path)
     m = _SCHEME.match(path)
     head = m.group(0) if m else ""
     rest = path[len(head) :]
+    if _DRIVE_ROOT.match(rest):
+        return None
     if "/" not in rest.strip("/"):
         return None if (head or rest == "/") else "/"
-    return head + rest.rsplit("/", 1)[0]
+    up = head + rest.rsplit("/", 1)[0]
+    return up + "/" if _DRIVE_ROOT.match(up + "/") else up
 
 
 def is_root(path: str | None) -> bool:
@@ -77,7 +88,7 @@ def is_root(path: str | None) -> bool:
     if path is None:
         return True
     path = normalize_path(path)
-    if path == "/":
+    if path == "/" or _DRIVE_ROOT.match(path):
         return True
     m = _SCHEME.match(path)
     return bool(m) and "/" not in path[len(m.group(0)) :].strip("/")

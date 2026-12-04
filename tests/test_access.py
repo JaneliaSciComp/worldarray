@@ -349,6 +349,23 @@ def test_paths_near_the_filesystem_root_do_not_break_the_kvstore():
     assert store.parent("/tmp") == "/" and store.parent("/") is None
 
 
+@pytest.mark.skipif(os.name != "nt", reason="a Windows path: drive letters and backslashes")
+def test_a_windows_path_is_read_with_forward_slashes_and_its_drive_is_a_root(tmp_path):
+    drive = os.path.splitdrive(str(tmp_path))[0]  # "C:"
+    path = store.normalize_path(str(tmp_path / "vol.zarr") + "\\")
+    assert "\\" not in path and path == str(tmp_path).replace("\\", "/") + "/vol.zarr"
+    assert store.join(str(tmp_path), "vol.zarr", "s0") == path + "/s0"
+    assert store.basename(path) == "vol.zarr" and store.parent(path) == str(tmp_path).replace(
+        "\\", "/"
+    )
+    root = store.normalize_path(drive + "\\")
+    assert root == drive + "/" and store.is_root(root) and store.parent(root) is None
+    assert store.parent(drive + "\\data") == root and not store.is_root(drive + "\\data")
+    assert store.kvstore_specs(root) == [{"driver": "file", "path": root}]
+    wa.create(path, shape=(4, 4, 4), voxel_size=(8, 8, 8), dtype="uint8")
+    assert wa.open(str(tmp_path / "vol.zarr")).shape == (4, 4, 4)
+
+
 def test_roots_are_never_probed_and_bad_ancestors_do_not_break_an_open(tmp_path, monkeypatch):
     assert (
         store.is_root("/")
