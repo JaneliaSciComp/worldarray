@@ -721,7 +721,7 @@ def create_array(
     attempt and ``exists == "adopt"`` (the caller then verifies it). Raises
     ``FileExistsError`` when something is already at ``path`` and ``exists == "error"``."""
     path = normalize_path(path)
-    name, group_path = path.rsplit("/", 1)[-1], path.rsplit("/", 1)[0]
+    name, group_path = basename(path), parent(path)  # "D:/vol.zarr" is in "D:/", not "D:"
     if exists not in ("error", "adopt"):
         raise ValueError("exists is 'error' or 'adopt'")
     shape = tuple(int(n) for n in shape)

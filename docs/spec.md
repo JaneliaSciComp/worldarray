@@ -518,7 +518,8 @@ this document and that one differ, fix one of them.
    found, the parent is probed for `info` and the last path segment is taken as a
    precomputed scale key (mesh-n-bone's case), then `s0` is probed so a group with no
    document of its own (an N5 directory holding `s0, s1, ...`) is still a group. The
-   filesystem root, a URL's host root and a bucket root are never probed, and an ancestor
+   filesystem root (on Windows a drive's), a URL's host root and a bucket root are never
+   probed, and an ancestor
    that answers anything but a document (a server root's 301) ends the search for a
    multiscales entry quietly. Off Google Cloud, `GCE_METADATA_ROOT` is pointed at a name that
    fails at once before the first `gs://` open, because tensorstore's probe of the GCE
@@ -529,7 +530,14 @@ this document and that one differ, fix one of them.
    turns the guard off). A `precomputed://` prefix is accepted and
    dropped. The `.n5` or `.zarr` suffix is never used to decide the format. A zarr v2
    compressor carrying members tensorstore rejects (the `checksum` newer numcodecs writes
-   for zstd) is opened without them. Access: a path with no scheme is a local file; `s3://`
+   for zstd) is opened without them. Access: a path with no scheme is a local file, made
+   absolute, and on Windows written with forward slashes (`D:\data\vol.zarr` is
+   `D:/data/vol.zarr`), which Windows reads the same and which `store.parent`, `join` and
+   `basename` and tensorstore's keys split on; a drive's root keeps its slash (`D:/`, as
+   `D:` alone is that drive's working directory), has no parent, and holds no document,
+   because tensorstore's file kvstore cannot be rooted there (0.10.3: before, every local
+   open on Windows failed with tensorstore's `Invalid file path`, cellmap-flow's Windows
+   CI). `s3://`
    is tried anonymously then with default credentials; `gs://` with default credentials then
    through the bucket's public https URL (`TENSORSTORE_GCS_HTTP_URL` overrides);
    `http(s)://`, `file://`, `memory://` one way. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names an
@@ -1065,6 +1073,11 @@ chunkmirage derives from raw attributes carries a `layered` note beside the pack
   same on tensorstore 0.1.86's messages, and CI runs the suite on the newest release of
   every dependency as well as the lock's, weekly and on every pull request: 0.10.1 passed
   on the lock's tensorstore 0.1.78 and failed on 0.1.86, which a fresh install got.
+- 0.10.3: CI runs on Windows too; there a path with backslashes is read, joined, split and
+  pickled with forward slashes, a drive's root is a root with no parent and no document,
+  and an array is created and opened under the test's directory. The stale-login test is
+  skipped there: Schannel, the TLS of tensorstore's curl on Windows, refuses a test CA with
+  no revocation list to check.
 
 Reads: every statement in Behaviour 1, 2, 3 and 9; a document-less group probed through
 `s0`, integer and `"first"` levels, `detect(missing_ok=True)`, `index_box`; funlib keys on

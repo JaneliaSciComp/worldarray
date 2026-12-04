@@ -780,10 +780,12 @@ def test_a_stalled_write_is_cancelled_and_retried(tmp_path, monkeypatch, caplog)
     store = vol._store
     vol._store = _StallingStore(store, stalls=2)
     with caplog.at_level(logging.WARNING, logger="worldarray.retry"):
-        vol.write_index((0, 0, 0), (4, 4, 4), 9, retries=wa.Retry(timeout=0.01, max_attempts=3))
+        # a stall costs its timeout; the real write after two of them gets 0.6 s, which a
+        # Windows runner needs (0.03 s was too little on one)
+        vol.write_index((0, 0, 0), (4, 4, 4), 9, retries=wa.Retry(timeout=0.2, max_attempts=3))
     assert [f.cancelled() for _, f in vol._store.held] == [True, True]
     assert "write " + vol.path + " failed on attempt 1/3 (TimeoutError)" in caplog.text
-    vol.retries = wa.Retry(timeout=0.01, max_attempts=2)
+    vol.retries = wa.Retry(timeout=0.2, max_attempts=2)
     vol._store = _StallingStore(store, stalls=9)
     with pytest.raises(TimeoutError, match="timed out on all 2 attempts"):
         vol.write_chunk((1, 1, 1), 5)

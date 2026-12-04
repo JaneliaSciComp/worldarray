@@ -43,11 +43,13 @@ from .placement import (
 from .retry import Retry, read_with_retries, write_with_retries
 from .store import (
     Node,
+    basename,
     detect,
     is_remote,
     join,
     normalize_path,
     open_array,
+    parent,
     precomputed_scale_index,
     retried_documents,
 )
@@ -1353,10 +1355,9 @@ def create(
                 f"{normalized} exists and differs from what was asked for; the package never "
                 "overwrites:\n  " + "\n  ".join(diffs)
             )
-        group_path = normalized.rsplit("/", 1)[0]
         _write.ensure_group_entry(
-            group_path,
-            normalized.rsplit("/", 1)[-1],
+            parent(normalized),
+            basename(normalized),
             vs,
             tr,
             axes,
