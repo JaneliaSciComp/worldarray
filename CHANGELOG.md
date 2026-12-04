@@ -10,8 +10,12 @@ Windows paths. No placement change, no unit table change, and no default changes
   backslashes stayed and every local open on Windows failed with tensorstore's
   `Invalid file path` (cellmap-flow's Windows CI).
 - A drive's root (`D:/`) is a root: it has no parent, is never probed and is read as
-  holding no document, because tensorstore will not open one. So an array created just
-  under a drive (`D:/vol.zarr`), whose group document would go there, raises.
+  holding no document, because tensorstore will not open one. A network share's root
+  (`//host/share/`) is a root too, so a walk up from a path on a share stops there.
+- An array with no directory to hold its group document raises `ValueError` before
+  anything is written: one directly under a drive (`D:/vol.zarr`), and one at a root
+  (`memory://vol`, `s3://bucket`), which wrote a stray group document in the working
+  directory instead.
 - CI runs on Windows too, on the lock's dependencies and on the newest. The stale-login
   test is skipped there: Windows' TLS refuses its test CA, which has no revocation list.
 

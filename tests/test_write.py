@@ -186,9 +186,13 @@ def test_create_follows_the_group_format_and_refuses_a_contradiction(tmp_path):
     assert fresh.meta.format == "zarr3" and wa.detect(str(tmp_path / "new.zarr")).format == "zarr3"
 
 
-def test_create_requires_chunks_and_whole_shards(tmp_path):
+def test_create_requires_chunks_and_whole_shards(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="chunks is required"):
         wa.create(str(tmp_path / "a.zarr/s0"), (8, 8, 8), "uint8", (1, 1, 1), (0.5, 0.5, 0.5))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="is a root"):  # no group to list it in
+        wa.create("memory://vol", (8, 8, 8), "uint8", (1, 1, 1), (0.5,) * 3, chunks=(4, 4, 4))
+    assert not list(tmp_path.iterdir())  # and nothing written for one, here or anywhere
     with pytest.raises(ValueError, match="whole number of chunks"):
         wa.create(
             str(tmp_path / "b.zarr/s0"),

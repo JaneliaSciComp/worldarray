@@ -364,6 +364,11 @@ def test_a_windows_path_is_read_with_forward_slashes_and_its_drive_is_a_root(tmp
     assert store.parent(drive + "\\data") == root and not store.is_root(drive + "\\data")
     assert store.kvstore_specs(root) == [{"driver": "file", "path": root}]
     assert wa.detect(root, missing_ok=True) is None  # read as empty: tensorstore will not open it
+    with pytest.raises(ValueError, match="a drive's root"):  # where its group document would go
+        wa.create(drive + "\\vol.zarr", (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0), chunks=(4, 4, 4))
+    share = store.normalize_path("\\\\host\\share")  # a network share's root; lexical only
+    assert share == "//host/share/" and store.is_root(share) and store.parent(share) is None
+    assert store.parent("\\\\host\\share\\vol.zarr") == share
     wa.create(path, (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0), chunks=(4, 4, 4))
     assert wa.open(str(tmp_path / "vol.zarr")).shape == (4, 4, 4)
 

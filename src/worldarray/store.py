@@ -35,8 +35,11 @@ PROBE_KEYS = ("zarr.json", ".zarray", ".zgroup", "info", "attributes.json")
 
 _SCHEME = re.compile(r"^(s3|gs|http|https|file|memory)://")
 _REMOTE = ("s3://", "gs://", "http://", "https://")
-# a Windows drive's root, as normalize_path writes it: the one local path ending in a slash
+# a Windows drive's root as normalize_path writes it (D:/), which tensorstore will not open
 _DRIVE_ROOT = re.compile(r"^[A-Za-z]:/$")
+# a Windows path's root as normalize_path writes it, with its slash: a drive's, or a network
+# share's (//host/share/, which tensorstore opens); on POSIX //host/share is a plain path
+_WINDOWS_ROOT = re.compile(r"^(?:[A-Za-z]:|//[^/]+/[^/]+)/$") if os.name == "nt" else _DRIVE_ROOT
 
 # the Retry that documents and opens wait under: the policy of the public call they serve
 _documents_retry: contextvars.ContextVar[Retry | None] = contextvars.ContextVar(
@@ -53,8 +56,8 @@ def normalize_path(path: str) -> str:
 
     A Windows path comes back with forward slashes (``D:/data/a.zarr``), which Windows and
     tensorstore both read: everything here, and every key tensorstore appends, splits and
-    joins on ``/``. A drive's root keeps its slash (``D:/``): ``D:`` alone is the drive's
-    current directory."""
+    joins on ``/``. A drive's root keeps its slash (``D:/``: ``D:`` alone is the drive's
+    current directory), and so does a network share's (``//host/share/``)."""
     path = str(path)
     if path.startswith(PRECOMPUTED_PREFIX):
         path = path[len(PRECOMPUTED_PREFIX) :]
@@ -62,7 +65,8 @@ def normalize_path(path: str) -> str:
         return path.rstrip("/")
     if os.sep == "/":
         return os.path.abspath(path.rstrip("/") or "/")
-    return os.path.abspath(path).replace(os.sep, "/")  # abspath drops a trailing separator itself
+    drive, rest = os.path.splitdrive(os.path.abspath(path).replace(os.sep, "/"))
+    return drive + (rest.rstrip("/") or "/")
 
 
 def is_remote(path: str) -> bool:
@@ -70,17 +74,18 @@ def is_remote(path: str) -> bool:
 
 
 def parent(path: str) -> str | None:
-    """The containing directory or URL prefix; None at a root (``/``, ``D:/``, ``s3://bucket``)."""
+    """The containing directory or URL prefix; None at a root (``/``, ``D:/``,
+    ``//host/share/``, ``s3://bucket``)."""
     path = normalize_path(path)
     m = _SCHEME.match(path)
     head = m.group(0) if m else ""
     rest = path[len(head) :]
-    if _DRIVE_ROOT.match(rest):
+    if _WINDOWS_ROOT.match(rest):
         return None
     if "/" not in rest.strip("/"):
         return None if (head or rest == "/") else "/"
     up = head + rest.rsplit("/", 1)[0]
-    return up + "/" if _DRIVE_ROOT.match(up + "/") else up
+    return up + "/" if _WINDOWS_ROOT.match(up + "/") else up
 
 
 def is_root(path: str | None) -> bool:
@@ -88,7 +93,7 @@ def is_root(path: str | None) -> bool:
     if path is None:
         return True
     path = normalize_path(path)
-    if path == "/" or _DRIVE_ROOT.match(path):
+    if path == "/" or _WINDOWS_ROOT.match(path):
         return True
     m = _SCHEME.match(path)
     return bool(m) and "/" not in path[len(m.group(0)) :].strip("/")

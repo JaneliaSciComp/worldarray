@@ -533,8 +533,9 @@ this document and that one differ, fix one of them.
    for zstd) is opened without them. Access: a path with no scheme is a local file, made
    absolute, and on Windows written with forward slashes (`D:\data\vol.zarr` is
    `D:/data/vol.zarr`), which Windows reads the same and which `store.parent`, `join` and
-   `basename` and tensorstore's keys split on; a drive's root keeps its slash (`D:/`, as
-   `D:` alone is that drive's working directory), has no parent, and holds no document,
+   `basename` and tensorstore's keys split on. A drive's root keeps its slash (`D:/`, as
+   `D:` alone is that drive's working directory), and so does a network share's
+   (`//host/share/`); both are roots, with no parent, and a drive's holds no document,
    because tensorstore's file kvstore cannot be rooted there (0.10.3: before, every local
    open on Windows failed with tensorstore's `Invalid file path`, cellmap-flow's Windows
    CI). `s3://`
@@ -866,7 +867,9 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     that root down to the level's parent gets a document, bare above the parent, so
     zarr-python browses the hierarchy and a level made in a zarr v2 container is zarr v2
     (cellmap-analyze's `prepare_ds`, cellmap-flow's `box_n` groups); with no `.zarr`
-    ancestor either, only the parent gets a document. `chunks` is required (alignment is the
+    ancestor either, only the parent gets a document. A level with no parent to hold that
+    document, at a root (`memory://vol`, `s3://bucket`) or directly under a Windows drive
+    (`D:/vol.zarr`), raises `ValueError` before anything is written. `chunks` is required (alignment is the
     whole safety argument, so the package never picks a chunk shape); `shards` that are not
     a whole number of chunks on every axis raise. `codecs` defaults to zstd level 3 in the
     format's own dialect, what zarr-python's default `zstd(level=0)` means, so
@@ -1074,8 +1077,10 @@ chunkmirage derives from raw attributes carries a `layered` note beside the pack
   every dependency as well as the lock's, weekly and on every pull request: 0.10.1 passed
   on the lock's tensorstore 0.1.78 and failed on 0.1.86, which a fresh install got.
 - 0.10.3: CI runs on Windows too; there a path with backslashes is read, joined, split and
-  pickled with forward slashes, a drive's root is a root with no parent and no document,
-  and an array is created and opened under the test's directory. The stale-login test is
+  pickled with forward slashes, a drive's root is a root with no parent and no document, a
+  network share's root is a root, an array directly under a drive raises, and an array is
+  created and opened under the test's directory; anywhere, an array at a root raises and
+  writes nothing. The stale-login test is
   skipped there: Schannel, the TLS of tensorstore's curl on Windows, refuses a test CA with
   no revocation list to check.
 

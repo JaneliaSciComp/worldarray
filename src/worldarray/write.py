@@ -31,6 +31,7 @@ from .context import watch
 from .geometry import snap_integral
 from .placement import spatial_axes
 from .store import (
+    _DRIVE_ROOT,
     _DRIVER,
     Location,
     Node,
@@ -722,6 +723,13 @@ def create_array(
     ``FileExistsError`` when something is already at ``path`` and ``exists == "error"``."""
     path = normalize_path(path)
     name, group_path = basename(path), parent(path)  # "D:/vol.zarr" is in "D:/", not "D:"
+    if group_path is None:
+        raise ValueError(f"{path} is a root; an array is created in a directory, its group")
+    if _DRIVE_ROOT.match(group_path):
+        raise ValueError(
+            f"{path}: its group document would go in {group_path}, a drive's root, which "
+            "tensorstore will not open; create it in a directory"
+        )
     if exists not in ("error", "adopt"):
         raise ValueError("exists is 'error' or 'adopt'")
     shape = tuple(int(n) for n in shape)
