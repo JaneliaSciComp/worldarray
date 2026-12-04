@@ -186,9 +186,13 @@ def test_create_follows_the_group_format_and_refuses_a_contradiction(tmp_path):
     assert fresh.meta.format == "zarr3" and wa.detect(str(tmp_path / "new.zarr")).format == "zarr3"
 
 
-def test_create_requires_chunks_and_whole_shards(tmp_path):
+def test_create_requires_chunks_and_whole_shards(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="chunks is required"):
         wa.create(str(tmp_path / "a.zarr/s0"), (8, 8, 8), "uint8", (1, 1, 1), (0.5, 0.5, 0.5))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="is a root"):  # no group to list it in
+        wa.create("memory://vol", (8, 8, 8), "uint8", (1, 1, 1), (0.5,) * 3, chunks=(4, 4, 4))
+    assert not list(tmp_path.iterdir())  # and nothing written for one, here or anywhere
     with pytest.raises(ValueError, match="whole number of chunks"):
         wa.create(
             str(tmp_path / "b.zarr/s0"),
@@ -376,7 +380,8 @@ def test_open_for_write_and_pickling(tmp_path):
     rw = wa.open(path, mode="r+")
     assert rw.writable and rw.voxel_size == (4.0, 4.0, 4.0)
     again = pickle.loads(pickle.dumps(rw))
-    assert again.writable and again.translation == rw.translation and again.path == rw.path
+    assert again.writable and again.translation == rw.translation
+    assert again.path == wa.store.normalize_path(rw.path)  # as a later open finds it
     again.write_index((4, 4, 4), (8, 8, 8), np.full((4, 4, 4), 3, np.uint16))
     assert int(ro.read_index((4, 4, 4), (8, 8, 8)).sum()) == 3 * 64
 
@@ -745,7 +750,7 @@ def test_a_pickled_relative_path_reopens_after_a_chdir(tmp_path, monkeypatch):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     again = pickle.loads(blob)
-    assert again.path == str(tmp_path / "b.zarr/seg/s0")
+    assert again.path == wa.store.normalize_path(str(tmp_path / "b.zarr/seg/s0"))
     assert int(again.read_index((0, 0, 0), (1, 1, 1))[0, 0, 0]) == 9
     assert vol.reopen().level_path == again.level_path
 
@@ -779,10 +784,12 @@ def test_a_stalled_write_is_cancelled_and_retried(tmp_path, monkeypatch, caplog)
     store = vol._store
     vol._store = _StallingStore(store, stalls=2)
     with caplog.at_level(logging.WARNING, logger="worldarray.retry"):
-        vol.write_index((0, 0, 0), (4, 4, 4), 9, retries=wa.Retry(timeout=0.01, max_attempts=3))
+        # a stall costs its timeout; the real write after two of them gets 0.6 s, which a
+        # Windows runner needs (0.03 s was too little on one)
+        vol.write_index((0, 0, 0), (4, 4, 4), 9, retries=wa.Retry(timeout=0.2, max_attempts=3))
     assert [f.cancelled() for _, f in vol._store.held] == [True, True]
     assert "write " + vol.path + " failed on attempt 1/3 (TimeoutError)" in caplog.text
-    vol.retries = wa.Retry(timeout=0.01, max_attempts=2)
+    vol.retries = wa.Retry(timeout=0.2, max_attempts=2)
     vol._store = _StallingStore(store, stalls=9)
     with pytest.raises(TimeoutError, match="timed out on all 2 attempts"):
         vol.write_chunk((1, 1, 1), 5)

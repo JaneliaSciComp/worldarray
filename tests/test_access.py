@@ -343,10 +343,34 @@ def test_s3_endpoint_service_variable_and_gcs_cache_key(monkeypatch):
 
 
 def test_paths_near_the_filesystem_root_do_not_break_the_kvstore():
-    assert store.kvstore_specs("/") == [{"driver": "file", "path": "/"}]
-    assert store.kvstore_specs("/tmp") == [{"driver": "file", "path": "/tmp/"}]
+    root = store.normalize_path("/")  # "/", or on Windows the current drive's root ("D:/")
+    assert store.kvstore_specs("/") == [{"driver": "file", "path": root}]
+    assert store.kvstore_specs("/tmp") == [{"driver": "file", "path": root + "tmp/"}]
     assert wa.detect("/", missing_ok=True) is None  # probes the root's keys without raising
-    assert store.parent("/tmp") == "/" and store.parent("/") is None
+    assert store.parent("/tmp") == root and store.parent("/") is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a Windows path: drive letters and backslashes")
+def test_a_windows_path_is_read_with_forward_slashes_and_its_drive_is_a_root(tmp_path):
+    drive = os.path.splitdrive(str(tmp_path))[0]  # "C:"
+    path = store.normalize_path(str(tmp_path / "vol.zarr") + "\\")
+    assert "\\" not in path and path == str(tmp_path).replace("\\", "/") + "/vol.zarr"
+    assert store.join(str(tmp_path), "vol.zarr", "s0") == path + "/s0"
+    assert store.basename(path) == "vol.zarr" and store.parent(path) == str(tmp_path).replace(
+        "\\", "/"
+    )
+    root = store.normalize_path(drive + "\\")
+    assert root == drive + "/" and store.is_root(root) and store.parent(root) is None
+    assert store.parent(drive + "\\data") == root and not store.is_root(drive + "\\data")
+    assert store.kvstore_specs(root) == [{"driver": "file", "path": root}]
+    assert wa.detect(root, missing_ok=True) is None  # read as empty: tensorstore will not open it
+    with pytest.raises(ValueError, match="a drive's root"):  # where its group document would go
+        wa.create(drive + "\\vol.zarr", (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0), chunks=(4, 4, 4))
+    share = store.normalize_path("\\\\host\\share")  # a network share's root; lexical only
+    assert share == "//host/share/" and store.is_root(share) and store.parent(share) is None
+    assert store.parent("\\\\host\\share\\vol.zarr") == share
+    wa.create(path, (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0), chunks=(4, 4, 4))
+    assert wa.open(str(tmp_path / "vol.zarr")).shape == (4, 4, 4)
 
 
 def test_roots_are_never_probed_and_bad_ancestors_do_not_break_an_open(tmp_path, monkeypatch):
@@ -556,6 +580,9 @@ def _google_tls(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="the test CA is made with openssl")
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows' TLS checks the test CA's revocation, which it has none of"
+)
 def test_a_stale_google_login_falls_back_to_the_public_url(tmp_path):
     """Google answers the token refresh of an expired gcloud login 400 invalid_grant, which
     starts neither refusal code (cellmap-flow, on David's Mac). An https proxy plays
