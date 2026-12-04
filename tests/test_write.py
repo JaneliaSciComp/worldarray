@@ -376,7 +376,8 @@ def test_open_for_write_and_pickling(tmp_path):
     rw = wa.open(path, mode="r+")
     assert rw.writable and rw.voxel_size == (4.0, 4.0, 4.0)
     again = pickle.loads(pickle.dumps(rw))
-    assert again.writable and again.translation == rw.translation and again.path == rw.path
+    assert again.writable and again.translation == rw.translation
+    assert again.path == wa.store.normalize_path(rw.path)  # as a later open finds it
     again.write_index((4, 4, 4), (8, 8, 8), np.full((4, 4, 4), 3, np.uint16))
     assert int(ro.read_index((4, 4, 4), (8, 8, 8)).sum()) == 3 * 64
 
@@ -745,7 +746,7 @@ def test_a_pickled_relative_path_reopens_after_a_chdir(tmp_path, monkeypatch):
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     again = pickle.loads(blob)
-    assert again.path == str(tmp_path / "b.zarr/seg/s0")
+    assert again.path == wa.store.normalize_path(str(tmp_path / "b.zarr/seg/s0"))
     assert int(again.read_index((0, 0, 0), (1, 1, 1))[0, 0, 0]) == 9
     assert vol.reopen().level_path == again.level_path
 

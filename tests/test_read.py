@@ -438,7 +438,7 @@ def test_level_path_reopens_a_precomputed_scale(tmp_path):
         ],
     )
     coarse = wa.open(str(pre), level=1)
-    assert coarse.level_path == str(pre) + "/s1"
+    assert coarse.level_path == wa.store.normalize_path(str(pre)) + "/s1"
     again = wa.open(coarse.level_path)
     assert again.level_name == "s1" and again.voxel_size == (8.0, 8.0, 8.0)
     np.testing.assert_array_equal(again.read_index((0, 0, 0), (2, 2, 2)), data[::2, ::2, ::2])

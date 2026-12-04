@@ -343,10 +343,11 @@ def test_s3_endpoint_service_variable_and_gcs_cache_key(monkeypatch):
 
 
 def test_paths_near_the_filesystem_root_do_not_break_the_kvstore():
-    assert store.kvstore_specs("/") == [{"driver": "file", "path": "/"}]
-    assert store.kvstore_specs("/tmp") == [{"driver": "file", "path": "/tmp/"}]
+    root = store.normalize_path("/")  # "/", or on Windows the current drive's root ("D:/")
+    assert store.kvstore_specs("/") == [{"driver": "file", "path": root}]
+    assert store.kvstore_specs("/tmp") == [{"driver": "file", "path": root + "tmp/"}]
     assert wa.detect("/", missing_ok=True) is None  # probes the root's keys without raising
-    assert store.parent("/tmp") == "/" and store.parent("/") is None
+    assert store.parent("/tmp") == root and store.parent("/") is None
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a Windows path: drive letters and backslashes")
@@ -362,7 +363,7 @@ def test_a_windows_path_is_read_with_forward_slashes_and_its_drive_is_a_root(tmp
     assert root == drive + "/" and store.is_root(root) and store.parent(root) is None
     assert store.parent(drive + "\\data") == root and not store.is_root(drive + "\\data")
     assert store.kvstore_specs(root) == [{"driver": "file", "path": root}]
-    wa.create(path, shape=(4, 4, 4), voxel_size=(8, 8, 8), dtype="uint8")
+    wa.create(path, (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0))
     assert wa.open(str(tmp_path / "vol.zarr")).shape == (4, 4, 4)
 
 
@@ -573,6 +574,9 @@ def _google_tls(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="the test CA is made with openssl")
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows' TLS checks the test CA's revocation, which it has none of"
+)
 def test_a_stale_google_login_falls_back_to_the_public_url(tmp_path):
     """Google answers the token refresh of an expired gcloud login 400 invalid_grant, which
     starts neither refusal code (cellmap-flow, on David's Mac). An https proxy plays

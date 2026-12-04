@@ -333,8 +333,8 @@ def test_path_helpers_are_url_aware(tmp_path):
     assert s.parent("precomputed://gs://b/vol/s0") == "gs://b/vol"
     assert s.parent("s3://b") is None  # a bucket root has no parent
     local = s.join(str(tmp_path), "vol.zarr")
-    assert local == f"{tmp_path}/vol.zarr"
-    assert s.parent(local) == str(tmp_path) and s.basename(local) == "vol.zarr"
+    assert local == f"{s.normalize_path(str(tmp_path))}/vol.zarr"
+    assert s.parent(local) == s.normalize_path(str(tmp_path)) and s.basename(local) == "vol.zarr"
 
 
 # --- the WorldArray side of 0.3 (wired with the 0.2 write module) ------------------------

@@ -348,6 +348,8 @@ class Location:
         self.specs = kvstore_specs(self.root)
 
     def read(self, key: str) -> bytes | None:
+        if _DRIVE_ROOT.match(self.root):  # see read_many
+            return None
         return with_access(self.specs, lambda spec: _read_key(spec, key))
 
     def read_json(self, key: str) -> dict | None:
@@ -366,7 +368,13 @@ class Location:
         """All of ``keys`` under one way in, read at once (``_read_keys``). A bucket with
         listing off answers a refusal for a missing key, so a refusal on one key counts as
         missing when another key was read under the same way; only when every key is refused
-        is the next way tried, and at once after a failed login, which answers no key."""
+        is the next way tried, and at once after a failed login, which answers no key.
+
+        A Windows drive's root (``D:/``) is read as holding none of them: tensorstore
+        refuses to open one (``Invalid file path``), where it opens ``/``, and the walks up
+        from a path (``detect``'s look for a precomputed ``info``) reach it."""
+        if _DRIVE_ROOT.match(self.root):
+            return {key: None for key in keys}
 
         def attempt(spec: dict) -> dict[str, bytes | None]:
             found: dict[str, bytes | None] = {}
