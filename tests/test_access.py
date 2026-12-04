@@ -363,7 +363,7 @@ def test_a_windows_path_is_read_with_forward_slashes_and_its_drive_is_a_root(tmp
     assert root == drive + "/" and store.is_root(root) and store.parent(root) is None
     assert store.parent(drive + "\\data") == root and not store.is_root(drive + "\\data")
     assert store.kvstore_specs(root) == [{"driver": "file", "path": root}]
-    wa.create(path, (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0))
+    wa.create(path, (4, 4, 4), "uint8", (8, 8, 8), (0, 0, 0), chunks=(4, 4, 4))
     assert wa.open(str(tmp_path / "vol.zarr")).shape == (4, 4, 4)
 
 
