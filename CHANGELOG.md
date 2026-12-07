@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.3 (2026-12-04)
+
+Windows paths. No placement change, no unit table change, and no default changes.
+
+- Local paths open, and arrays are created, on Windows. A path is written with forward
+  slashes (`D:\data\vol.zarr` is `D:/data/vol.zarr`), which Windows reads the same and
+  which `store.parent`, `join`, `basename` and tensorstore's keys split on; before, the
+  backslashes stayed and every local open on Windows failed with tensorstore's
+  `Invalid file path` (cellmap-flow's Windows CI).
+- A drive's root (`D:/`) is a root: it has no parent, is never probed and is read as
+  holding no document, because tensorstore will not open one. A network share's root
+  (`//host/share/`) is a root too, so a walk up from a path on a share stops there.
+- An array with no directory to hold its group document raises `ValueError` before
+  anything is written: one directly under a drive (`D:/vol.zarr`), and one at a root
+  (`memory://vol`, `s3://bucket`), which wrote a stray group document in the working
+  directory instead.
+- CI runs on Windows too, on the lock's dependencies and on the newest. The stale-login
+  test is skipped there: Windows' TLS refuses its test CA, which has no revocation list.
+
 ## 0.10.2 (2026-11-13)
 
 0.10.1's fix, on tensorstore 0.1.86. No placement change, no unit table change, and no

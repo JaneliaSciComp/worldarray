@@ -35,6 +35,11 @@ PROBE_KEYS = ("zarr.json", ".zarray", ".zgroup", "info", "attributes.json")
 
 _SCHEME = re.compile(r"^(s3|gs|http|https|file|memory)://")
 _REMOTE = ("s3://", "gs://", "http://", "https://")
+# a Windows drive's root as normalize_path writes it (D:/), which tensorstore will not open
+_DRIVE_ROOT = re.compile(r"^[A-Za-z]:/$")
+# a Windows path's root as normalize_path writes it, with its slash: a drive's, or a network
+# share's (//host/share/, which tensorstore opens); on POSIX //host/share is a plain path
+_WINDOWS_ROOT = re.compile(r"^(?:[A-Za-z]:|//[^/]+/[^/]+)/$") if os.name == "nt" else _DRIVE_ROOT
 
 # the Retry that documents and opens wait under: the policy of the public call they serve
 _documents_retry: contextvars.ContextVar[Retry | None] = contextvars.ContextVar(
@@ -47,14 +52,21 @@ _documents_retry: contextvars.ContextVar[Retry | None] = contextvars.ContextVar(
 
 
 def normalize_path(path: str) -> str:
-    """``precomputed://`` dropped, trailing slashes dropped, a local path made absolute."""
+    """``precomputed://`` dropped, trailing slashes dropped, a local path made absolute.
+
+    A Windows path comes back with forward slashes (``D:/data/a.zarr``), which Windows and
+    tensorstore both read: everything here, and every key tensorstore appends, splits and
+    joins on ``/``. A drive's root keeps its slash (``D:/``: ``D:`` alone is the drive's
+    current directory), and so does a network share's (``//host/share/``)."""
     path = str(path)
     if path.startswith(PRECOMPUTED_PREFIX):
         path = path[len(PRECOMPUTED_PREFIX) :]
-    path = path.rstrip("/") or "/"
-    if not _SCHEME.match(path):
-        path = os.path.abspath(path)
-    return path
+    if _SCHEME.match(path):
+        return path.rstrip("/")
+    if os.sep == "/":
+        return os.path.abspath(path.rstrip("/") or "/")
+    drive, rest = os.path.splitdrive(os.path.abspath(path).replace(os.sep, "/"))
+    return drive + (rest.rstrip("/") or "/")
 
 
 def is_remote(path: str) -> bool:
@@ -62,14 +74,18 @@ def is_remote(path: str) -> bool:
 
 
 def parent(path: str) -> str | None:
-    """The containing directory or URL prefix; None at a root (``/``, ``s3://bucket``)."""
+    """The containing directory or URL prefix; None at a root (``/``, ``D:/``,
+    ``//host/share/``, ``s3://bucket``)."""
     path = normalize_path(path)
     m = _SCHEME.match(path)
     head = m.group(0) if m else ""
     rest = path[len(head) :]
+    if _WINDOWS_ROOT.match(rest):
+        return None
     if "/" not in rest.strip("/"):
         return None if (head or rest == "/") else "/"
-    return head + rest.rsplit("/", 1)[0]
+    up = head + rest.rsplit("/", 1)[0]
+    return up + "/" if _WINDOWS_ROOT.match(up + "/") else up
 
 
 def is_root(path: str | None) -> bool:
@@ -77,7 +93,7 @@ def is_root(path: str | None) -> bool:
     if path is None:
         return True
     path = normalize_path(path)
-    if path == "/":
+    if path == "/" or _WINDOWS_ROOT.match(path):
         return True
     m = _SCHEME.match(path)
     return bool(m) and "/" not in path[len(m.group(0)) :].strip("/")
@@ -95,7 +111,7 @@ def basename(path: str) -> str:
 def join(base: str, *parts: str) -> str:
     """``base`` and ``parts`` joined by single slashes, keeping a URL's scheme
     (``join("s3://b/a/", "s0")`` gives ``s3://b/a/s0``). Public, with ``parent`` and
-    ``basename``; like them it normalises ``base`` first (a local path made absolute)."""
+    ``basename``; like them it normalizes ``base`` first (a local path made absolute)."""
     return "/".join([normalize_path(base).rstrip("/"), *(p.strip("/") for p in parts)])
 
 
@@ -337,6 +353,8 @@ class Location:
         self.specs = kvstore_specs(self.root)
 
     def read(self, key: str) -> bytes | None:
+        if _DRIVE_ROOT.match(self.root):  # see read_many
+            return None
         return with_access(self.specs, lambda spec: _read_key(spec, key))
 
     def read_json(self, key: str) -> dict | None:
@@ -355,7 +373,13 @@ class Location:
         """All of ``keys`` under one way in, read at once (``_read_keys``). A bucket with
         listing off answers a refusal for a missing key, so a refusal on one key counts as
         missing when another key was read under the same way; only when every key is refused
-        is the next way tried, and at once after a failed login, which answers no key."""
+        is the next way tried, and at once after a failed login, which answers no key.
+
+        A Windows drive's root (``D:/``) is read as holding none of them: tensorstore
+        refuses to open one (``Invalid file path``), where it opens ``/``, and the walks up
+        from a path (``detect``'s look for a precomputed ``info``) reach it."""
+        if _DRIVE_ROOT.match(self.root):
+            return {key: None for key in keys}
 
         def attempt(spec: dict) -> dict[str, bytes | None]:
             found: dict[str, bytes | None] = {}

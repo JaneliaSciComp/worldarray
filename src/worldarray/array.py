@@ -43,11 +43,13 @@ from .placement import (
 from .retry import Retry, read_with_retries, write_with_retries
 from .store import (
     Node,
+    basename,
     detect,
     is_remote,
     join,
     normalize_path,
     open_array,
+    parent,
     precomputed_scale_index,
     retried_documents,
 )
@@ -873,7 +875,7 @@ class WorldArray:
         non-spatial axes for this read only, as it does at open, and drops them from the result.
 
         ``post_transform`` is applied after resampling (after the cast back to the stored
-        dtype) and before padding, for a normalisation that wants the resampled block.
+        dtype) and before padding, for a normalization that wants the resampled block.
 
         The box covers the spatial axes (other axes are read whole, or as ``select`` pinned
         them) or every axis. A voxel is read iff its centre lies in the box. ``voxel_size``
@@ -1353,10 +1355,9 @@ def create(
                 f"{normalized} exists and differs from what was asked for; the package never "
                 "overwrites:\n  " + "\n  ".join(diffs)
             )
-        group_path = normalized.rsplit("/", 1)[0]
         _write.ensure_group_entry(
-            group_path,
-            normalized.rsplit("/", 1)[-1],
+            parent(normalized),
+            basename(normalized),
             vs,
             tr,
             axes,

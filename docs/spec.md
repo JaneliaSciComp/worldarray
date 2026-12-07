@@ -106,7 +106,7 @@ Not in scope, by decision, each with its consumer named so it is not forgotten:
 | Oblique-plane sampling, chunk-grouped gather | CineMap | CineMap, on top of `.ts` and `chunks_covering` |
 | CF packing (`scale_factor`, `add_offset`, `_FillValue`), xarray coordinate arrays | chunkmirage | chunkmirage, from `ArrayMeta.attrs`, `group_attrs` and `parent`, which the package exposes raw |
 | HDF5, GeoTIFF | chunkmirage | chunkmirage |
-| Normalisation chains, model-facing defaults | cellmap-flow | a `cellmap_flow` subclass of `WorldArray` |
+| Normalization chains, model-facing defaults | cellmap-flow | a `cellmap_flow` subclass of `WorldArray` |
 | The integer-scaled frame | cellmap-analyze | dropped, not moved: its commands work in voxel indices of their own output grid and read inputs with `read(box, voxel_size=, anchor=)` (its session's decision, 2026-10-22); mesh-n-bone and cellmap-flow keep their own funlib bridges |
 | Legacy write documents (funlib `voxel_size`/`offset`, COSEM `transform`) as package output | cellmap-analyze, whose outputs dacapo may read through funlib | the `attrs` passthrough of `create`; Open question 5 |
 | Decoded-chunk caches beyond tensorstore's pool, demand queues, serving | chunkmirage | chunkmirage |
@@ -206,7 +206,7 @@ deliberately the same field names as chunkmirage's `ArrayInfo`: `shape`, `dtype`
 `chunk_shape` (tensorstore's read chunk), `axes` (as stored; `("t","c","z","y","x")[-ndim:]`
 when the store names none), `axes_named`, `units` (as stored, any string; `""` when none),
 `voxel_size` (one index step, in `units`; 1.0 on unitless axes), `translation` (the centre
-of voxel 0, in `units`; 0.0 where the store gives none), `format`, `path` (normalised),
+of voxel 0, in `units`; 0.0 where the store gives none), `format`, `path` (normalized),
 `parent`, `attrs` and `group_attrs` (raw), and `placed_by`: which rule gave `voxel_size` and
 `translation`, one of `ome`, `cosem`, `funlib`, `n5`, `precomputed`, `dimension_units`, or
 None when nothing placed the array (then voxel size is 1 with the **corner at the origin**,
@@ -518,7 +518,8 @@ this document and that one differ, fix one of them.
    found, the parent is probed for `info` and the last path segment is taken as a
    precomputed scale key (mesh-n-bone's case), then `s0` is probed so a group with no
    document of its own (an N5 directory holding `s0, s1, ...`) is still a group. The
-   filesystem root, a URL's host root and a bucket root are never probed, and an ancestor
+   filesystem root (on Windows a drive's), a URL's host root and a bucket root are never
+   probed, and an ancestor
    that answers anything but a document (a server root's 301) ends the search for a
    multiscales entry quietly. Off Google Cloud, `GCE_METADATA_ROOT` is pointed at a name that
    fails at once before the first `gs://` open, because tensorstore's probe of the GCE
@@ -529,7 +530,15 @@ this document and that one differ, fix one of them.
    turns the guard off). A `precomputed://` prefix is accepted and
    dropped. The `.n5` or `.zarr` suffix is never used to decide the format. A zarr v2
    compressor carrying members tensorstore rejects (the `checksum` newer numcodecs writes
-   for zstd) is opened without them. Access: a path with no scheme is a local file; `s3://`
+   for zstd) is opened without them. Access: a path with no scheme is a local file, made
+   absolute, and on Windows written with forward slashes (`D:\data\vol.zarr` is
+   `D:/data/vol.zarr`), which Windows reads the same and which `store.parent`, `join` and
+   `basename` and tensorstore's keys split on. A drive's root keeps its slash (`D:/`, as
+   `D:` alone is that drive's working directory), and so does a network share's
+   (`//host/share/`); both are roots, with no parent, and a drive's holds no document,
+   because tensorstore's file kvstore cannot be rooted there (0.10.3: before, every local
+   open on Windows failed with tensorstore's `Invalid file path`, cellmap-flow's Windows
+   CI). `s3://`
    is tried anonymously then with default credentials; `gs://` with default credentials then
    through the bucket's public https URL (`TENSORSTORE_GCS_HTTP_URL` overrides);
    `http(s)://`, `file://`, `memory://` one way. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names an
@@ -654,10 +663,10 @@ this document and that one differ, fix one of them.
    centres lie outside the data get the fill (with `"edge"`, the border voxel for nearest
    and linear, the last block holding data for the mean), and the mask marks them. With a
    resample target, `shape` reports the target voxels covering the data on each spatial
-   axis. A `transform` (a normalisation chain) is applied to the stored values before
+   axis. A `transform` (a normalization chain) is applied to the stored values before
    resampling and before padding, so padding is never transformed and the output takes the
    transform's dtype; `post_transform` runs after resampling and the cast back to the
-   stored dtype, still before padding, for a normalisation that wants the resampled block.
+   stored dtype, still before padding, for a normalization that wants the resampled block.
    A box entirely inside the array is returned as tensorstore's own block, without a copy,
    a mask or a fill, under every padding mode; the mask is built only when asked for.
    Measured on a 4 MiB block with the page cache warm, `read_index` and `read` cost 0.1 to
@@ -754,7 +763,7 @@ this document and that one differ, fix one of them.
    `context.FILE_IO_FLOOR` (8), whichever is larger (0.8; the argument 0.9, `1` keeping
    file I/O at the budget, cellmap-analyze's choice until eight is measured on /nrs at
    scale): file I/O threads wait on storage
-   rather than compute, so they take no core from the job, and one of them serialises every
+   rather than compute, so they take no core from the job, and one of them serializes every
    chunk file of a block on NFS's round trips. From one decoding thread, eight 64^3 label
    chunks written to NFS took 166 to 176 ms with one file I/O thread and 83 to 89 ms with
    four to sixteen (zarr-python 2 took 102); an 8-chunk EM read from /nrs was the same
@@ -827,7 +836,7 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     for OME 0.4 and 0.5, for `(z, y, x)`, `(c, z, y, x)` and `(t, c, z, y, x)`, and for
     levels with non-whole factors and their own translations (chunkmirage's case). The
     documents equal the expected documents in `tests/fixtures/write.json` after JSON
-        normalisation, so chunkmirage's TypeScript builder can be held to the same output; each
+        normalization, so chunkmirage's TypeScript builder can be held to the same output; each
     case also carries its resolved per-axis units and types, and the call with those gives
     the same document, so the TypeScript side need not reimplement the broadcasting. Units
     are written in OME's names: any spelling the unit table knows (`"nm"`, `"µm"`,
@@ -858,7 +867,9 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     that root down to the level's parent gets a document, bare above the parent, so
     zarr-python browses the hierarchy and a level made in a zarr v2 container is zarr v2
     (cellmap-analyze's `prepare_ds`, cellmap-flow's `box_n` groups); with no `.zarr`
-    ancestor either, only the parent gets a document. `chunks` is required (alignment is the
+    ancestor either, only the parent gets a document. A level with no parent to hold that
+    document, at a root (`memory://vol`, `s3://bucket`) or directly under a Windows drive
+    (`D:/vol.zarr`), raises `ValueError` before anything is written. `chunks` is required (alignment is the
     whole safety argument, so the package never picks a chunk shape); `shards` that are not
     a whole number of chunks on every axis raise. `codecs` defaults to zstd level 3 in the
     format's own dialect, what zarr-python's default `zstd(level=0)` means, so
@@ -922,7 +933,7 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     need no lock and no ordering, which is what every writer repo does today by
     construction. `partial=True` lifts the check and does tensorstore's read-modify-write
     of the touched units, documented as unsafe while anything else writes the same unit
-    (cellmap-flow's paint slabs, which it serialises itself). A write commits before the
+    (cellmap-flow's paint slabs, which it serializes itself). A write commits before the
     call returns, timed out and retried by Behaviour 6 (0.5; before, it was not, and a
     stranded write waited forever). `write(box,
     data)` maps a world box by Behaviour 2 and then calls `write_index`; a box reaching
@@ -1065,6 +1076,13 @@ chunkmirage derives from raw attributes carries a `layered` note beside the pack
   same on tensorstore 0.1.86's messages, and CI runs the suite on the newest release of
   every dependency as well as the lock's, weekly and on every pull request: 0.10.1 passed
   on the lock's tensorstore 0.1.78 and failed on 0.1.86, which a fresh install got.
+- 0.10.3: CI runs on Windows too; there a path with backslashes is read, joined, split and
+  pickled with forward slashes, a drive's root is a root with no parent and no document, a
+  network share's root is a root, an array directly under a drive raises, and an array is
+  created and opened under the test's directory; anywhere, an array at a root raises and
+  writes nothing. The stale-login test is
+  skipped there: Schannel, the TLS of tensorstore's curl on Windows, refuses a test CA with
+  no revocation list to check.
 
 Reads: every statement in Behaviour 1, 2, 3 and 9; a document-less group probed through
 `s0`, integer and `"first"` levels, `detect(missing_ok=True)`, `index_box`; funlib keys on
