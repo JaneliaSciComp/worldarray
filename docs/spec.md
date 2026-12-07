@@ -106,7 +106,7 @@ Not in scope, by decision, each with its consumer named so it is not forgotten:
 | Oblique-plane sampling, chunk-grouped gather | CineMap | CineMap, on top of `.ts` and `chunks_covering` |
 | CF packing (`scale_factor`, `add_offset`, `_FillValue`), xarray coordinate arrays | chunkmirage | chunkmirage, from `ArrayMeta.attrs`, `group_attrs` and `parent`, which the package exposes raw |
 | HDF5, GeoTIFF | chunkmirage | chunkmirage |
-| Normalisation chains, model-facing defaults | cellmap-flow | a `cellmap_flow` subclass of `WorldArray` |
+| Normalization chains, model-facing defaults | cellmap-flow | a `cellmap_flow` subclass of `WorldArray` |
 | The integer-scaled frame | cellmap-analyze | dropped, not moved: its commands work in voxel indices of their own output grid and read inputs with `read(box, voxel_size=, anchor=)` (its session's decision, 2026-10-22); mesh-n-bone and cellmap-flow keep their own funlib bridges |
 | Legacy write documents (funlib `voxel_size`/`offset`, COSEM `transform`) as package output | cellmap-analyze, whose outputs dacapo may read through funlib | the `attrs` passthrough of `create`; Open question 5 |
 | Decoded-chunk caches beyond tensorstore's pool, demand queues, serving | chunkmirage | chunkmirage |
@@ -206,7 +206,7 @@ deliberately the same field names as chunkmirage's `ArrayInfo`: `shape`, `dtype`
 `chunk_shape` (tensorstore's read chunk), `axes` (as stored; `("t","c","z","y","x")[-ndim:]`
 when the store names none), `axes_named`, `units` (as stored, any string; `""` when none),
 `voxel_size` (one index step, in `units`; 1.0 on unitless axes), `translation` (the centre
-of voxel 0, in `units`; 0.0 where the store gives none), `format`, `path` (normalised),
+of voxel 0, in `units`; 0.0 where the store gives none), `format`, `path` (normalized),
 `parent`, `attrs` and `group_attrs` (raw), and `placed_by`: which rule gave `voxel_size` and
 `translation`, one of `ome`, `cosem`, `funlib`, `n5`, `precomputed`, `dimension_units`, or
 None when nothing placed the array (then voxel size is 1 with the **corner at the origin**,
@@ -663,10 +663,10 @@ this document and that one differ, fix one of them.
    centres lie outside the data get the fill (with `"edge"`, the border voxel for nearest
    and linear, the last block holding data for the mean), and the mask marks them. With a
    resample target, `shape` reports the target voxels covering the data on each spatial
-   axis. A `transform` (a normalisation chain) is applied to the stored values before
+   axis. A `transform` (a normalization chain) is applied to the stored values before
    resampling and before padding, so padding is never transformed and the output takes the
    transform's dtype; `post_transform` runs after resampling and the cast back to the
-   stored dtype, still before padding, for a normalisation that wants the resampled block.
+   stored dtype, still before padding, for a normalization that wants the resampled block.
    A box entirely inside the array is returned as tensorstore's own block, without a copy,
    a mask or a fill, under every padding mode; the mask is built only when asked for.
    Measured on a 4 MiB block with the page cache warm, `read_index` and `read` cost 0.1 to
@@ -763,7 +763,7 @@ this document and that one differ, fix one of them.
    `context.FILE_IO_FLOOR` (8), whichever is larger (0.8; the argument 0.9, `1` keeping
    file I/O at the budget, cellmap-analyze's choice until eight is measured on /nrs at
    scale): file I/O threads wait on storage
-   rather than compute, so they take no core from the job, and one of them serialises every
+   rather than compute, so they take no core from the job, and one of them serializes every
    chunk file of a block on NFS's round trips. From one decoding thread, eight 64^3 label
    chunks written to NFS took 166 to 176 ms with one file I/O thread and 83 to 89 ms with
    four to sixteen (zarr-python 2 took 102); an 8-chunk EM read from /nrs was the same
@@ -836,7 +836,7 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     for OME 0.4 and 0.5, for `(z, y, x)`, `(c, z, y, x)` and `(t, c, z, y, x)`, and for
     levels with non-whole factors and their own translations (chunkmirage's case). The
     documents equal the expected documents in `tests/fixtures/write.json` after JSON
-        normalisation, so chunkmirage's TypeScript builder can be held to the same output; each
+        normalization, so chunkmirage's TypeScript builder can be held to the same output; each
     case also carries its resolved per-axis units and types, and the call with those gives
     the same document, so the TypeScript side need not reimplement the broadcasting. Units
     are written in OME's names: any spelling the unit table knows (`"nm"`, `"µm"`,
@@ -933,7 +933,7 @@ Behaviours 10 to 16 are 0.2; 17 to 19 are 0.3.
     need no lock and no ordering, which is what every writer repo does today by
     construction. `partial=True` lifts the check and does tensorstore's read-modify-write
     of the touched units, documented as unsafe while anything else writes the same unit
-    (cellmap-flow's paint slabs, which it serialises itself). A write commits before the
+    (cellmap-flow's paint slabs, which it serializes itself). A write commits before the
     call returns, timed out and retried by Behaviour 6 (0.5; before, it was not, and a
     stranded write waited forever). `write(box,
     data)` maps a world box by Behaviour 2 and then calls `write_index`; a box reaching

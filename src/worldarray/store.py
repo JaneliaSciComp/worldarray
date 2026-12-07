@@ -111,7 +111,7 @@ def basename(path: str) -> str:
 def join(base: str, *parts: str) -> str:
     """``base`` and ``parts`` joined by single slashes, keeping a URL's scheme
     (``join("s3://b/a/", "s0")`` gives ``s3://b/a/s0``). Public, with ``parent`` and
-    ``basename``; like them it normalises ``base`` first (a local path made absolute)."""
+    ``basename``; like them it normalizes ``base`` first (a local path made absolute)."""
     return "/".join([normalize_path(base).rstrip("/"), *(p.strip("/") for p in parts)])
 
 

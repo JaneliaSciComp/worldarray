@@ -875,7 +875,7 @@ class WorldArray:
         non-spatial axes for this read only, as it does at open, and drops them from the result.
 
         ``post_transform`` is applied after resampling (after the cast back to the stored
-        dtype) and before padding, for a normalisation that wants the resampled block.
+        dtype) and before padding, for a normalization that wants the resampled block.
 
         The box covers the spatial axes (other axes are read whole, or as ``select`` pinned
         them) or every axis. A voxel is read iff its centre lies in the box. ``voxel_size``

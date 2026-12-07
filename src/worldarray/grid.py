@@ -18,7 +18,7 @@ Choices the spec leaves open, made here:
   padded ``read_index``.
 - ``context`` is one int, one per axis, or a ``(before, after)`` pair per axis; the per-axis
   entries may mix ints and pairs. Negative context raises.
-- ``Blocks`` is a plain frozen dataclass of the five arguments, normalised: ``box`` to a
+- ``Blocks`` is a plain frozen dataclass of the five arguments, normalized: ``box`` to a
   pair of int tuples (``[0, shape)`` when none is given), ``context`` to one
   ``(before, after)`` pair per axis. Blocks are computed from their id on demand, so
   ``blocks[id]`` is O(1) and the record pickles to a worker without the blocks. Ids run from
@@ -140,8 +140,8 @@ class Blocks:
 
     shape: tuple[int, ...]
     block_shape: tuple[int, ...]
-    context: tuple[tuple[int, int], ...] = 0  # normalised to (before, after) per axis
-    box: tuple[tuple[int, ...], tuple[int, ...]] | None = None  # normalised; [0, shape) if None
+    context: tuple[tuple[int, int], ...] = 0  # normalized to (before, after) per axis
+    box: tuple[tuple[int, ...], tuple[int, ...]] | None = None  # normalized; [0, shape) if None
     clip: bool = True
 
     def __post_init__(self) -> None:
