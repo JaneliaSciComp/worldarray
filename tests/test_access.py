@@ -108,6 +108,23 @@ def test_all_probe_keys_refused_falls_back(monkeypatch):
     assert found[".zarray"] == b"{}" and found["zarr.json"] is None
 
 
+def test_a_store_that_refuses_missing_keys_opens_an_array_with_no_zattrs(cube, monkeypatch):
+    # s3.janelia.org with listing off: an OME 0.4 level has no .zattrs, and asking for it is a 403
+    level, data = cube
+    real = store._read_keys
+
+    def listing_off(spec, keys):
+        refused = RuntimeError("PERMISSION_DENIED: a missing key, with listing off")
+        return {k: refused if v is None else v for k, v in real(spec, keys).items()}
+
+    monkeypatch.setattr(store, "_read_keys", listing_off)
+    for vol in (wa.open(level), wa.open(store.parent(level), level="s0")):
+        assert vol.translation == (2.0, 2.0, 2.0)
+        np.testing.assert_array_equal(vol.read(((0, 0, 0), (24, 32, 40))), data)
+    with pytest.raises(store.Refused, match="PERMISSION_DENIED"):  # a store that refuses all
+        wa.open(store.join(store.parent(level), "elsewhere"))
+
+
 _STALE_LOGIN = (  # tensorstore's error for gcloud's login after a reauth policy expired it
     'Unknown [HTTP code 400] [http_response_body=\'{"error": "invalid_grant"}\'] '
     "[source locations='tensorstore/internal/oauth2/oauth2_auth_provider.cc:83\n"
@@ -390,11 +407,11 @@ def test_roots_are_never_probed_and_bad_ancestors_do_not_break_an_open(tmp_path,
     calls = []
     real = md._group_attrs_at
 
-    def flaky(path, fmt):
+    def flaky(path, fmt, **kwargs):
         calls.append(path)
         if path.endswith("boom"):
             raise RuntimeError("UNKNOWN: [HTTP code 301]")
-        return real(path, fmt)
+        return real(path, fmt, **kwargs)
 
     monkeypatch.setattr(md, "_group_attrs_at", flaky)
     group = tmp_path / "boom" / "plain.zarr"

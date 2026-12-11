@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.4 (2026-12-11)
+
+Buckets with listing off. No placement change, no unit table change, and no default changes.
+
+- An array on a bucket that answers 403 for a missing key, as s3.janelia.org's public
+  buckets do with listing off, opens: once the probe has got in, the documents read after
+  it (the array's `.zattrs`, its group's documents) count a refusal as missing, as the
+  probe's own keys already did. Before, an OME 0.4 level there, which has no `.zattrs`,
+  failed to open with the bucket's `PERMISSION_DENIED` (chunkmirage, on
+  `fib-sem-technology/FIBSEM/ext_jrc_aphid_salivary_1_inpainting/raw.zarr`). A path with
+  nothing there still raises the refusal, and a chunk never written on such a bucket still
+  fails the read: tensorstore reads only a 404 as a missing chunk.
+
 ## 0.10.3 (2026-12-04)
 
 Windows paths. No placement change, no unit table change, and no default changes.
