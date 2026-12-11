@@ -346,15 +346,21 @@ def _write_key(spec: dict, key: str, data: bytes) -> None:
 
 
 class Location:
-    """A directory (local or a URL) and the ways in to it."""
+    """A directory (local or a URL) and the ways in to it. ``let_in``: a probe has already
+    got in here, at this directory or the node below it, so each document is read under the
+    way that got in and a refusal is a missing document (a bucket with listing off answers
+    403 for a key that is not there), not a reason to try the next way."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, *, let_in: bool = False):
         self.root = normalize_path(root)
         self.specs = kvstore_specs(self.root)
+        self.let_in = let_in
 
     def read(self, key: str) -> bytes | None:
         if _DRIVE_ROOT.match(self.root):  # see read_many
             return None
+        if self.let_in:
+            return self.read_many([key])[key]
         return with_access(self.specs, lambda spec: _read_key(spec, key))
 
     def read_json(self, key: str) -> dict | None:
@@ -373,7 +379,8 @@ class Location:
         """All of ``keys`` under one way in, read at once (``_read_keys``). A bucket with
         listing off answers a refusal for a missing key, so a refusal on one key counts as
         missing when another key was read under the same way; only when every key is refused
-        is the next way tried, and at once after a failed login, which answers no key.
+        is the next way tried, and at once after a failed login, which answers no key. Under
+        ``let_in`` every refused key is missing.
 
         A Windows drive's root (``D:/``) is read as holding none of them: tensorstore
         refuses to open one (``Invalid file path``), where it opens ``/``, and the walks up
@@ -391,8 +398,8 @@ class Location:
                     refusals[key] = value
                 else:
                     found[key] = value
-            if refusals and len(refusals) == len(keys):
-                raise Refused(next(iter(refusals.values())).args[0] if refusals else "refused")
+            if refusals and len(refusals) == len(keys) and not self.let_in:
+                raise Refused(next(iter(refusals.values())).args[0])
             for key in refusals:
                 found[key] = None
             return found
@@ -418,7 +425,8 @@ class Node:
 
     @property
     def location(self) -> Location:
-        return Location(self.path)
+        """This node's directory, which the probe that found it got into."""
+        return Location(self.path, let_in=True)
 
     @property
     def attrs(self) -> dict:

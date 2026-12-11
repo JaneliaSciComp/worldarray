@@ -561,8 +561,16 @@ this document and that one differ, fix one of them.
    (driver, bucket) for the process. Format probing runs all probe keys under one way before
    moving to the next: a bucket with listing off answers 403 for a missing key, so a 403 on
    one probe key counts as "missing" when another probe key was read under the same way,
-   and only when every probe key is refused is the next way tried (see Open question 4);
-   a failed login answers no key, so it moves on at once.
+   and only when every probe key is refused is the next way tried (see Open question 3);
+   a failed login answers no key, so it moves on at once. Once the probe has got in, the
+   documents read after it, the node's own (a zarr v2 `.zattrs`) and its group's (the
+   parent's `zarr.json` and `.zattrs`, or its N5 `attributes.json`), are read under that
+   way alone, and a refusal there is a missing document (0.10.4: an OME 0.4 level has no
+   `.zattrs`, and on s3.janelia.org, whose public buckets answer 403 for any missing key,
+   it failed to open on that 403); a group further up that refuses is no group, and the
+   walk up for multiscales stops there, as at any other error. Chunks are read by
+   tensorstore, which counts only a 404 as missing, so on such a bucket a chunk never
+   written fails the read instead of reading as the fill value.
    Metadata reads retry for about five seconds in total (`max_retries 5, initial_delay
    0.2s, max_delay 2s`); data reads keep tensorstore's defaults plus `Retry`, and each
    document read and store open is also timed out under `Retry` (0.7, Behaviour 6).
@@ -1083,6 +1091,9 @@ chunkmirage derives from raw attributes carries a `layered` note beside the pack
   writes nothing. The stale-login test is
   skipped there: Schannel, the TLS of tensorstore's curl on Windows, refuses a test CA with
   no revocation list to check.
+- 0.10.4: on a store that refuses every missing key, an OME 0.4 level with no `.zattrs`
+  opens and reads, by its path and through its group, and a path with nothing there still
+  raises the refusal.
 
 Reads: every statement in Behaviour 1, 2, 3 and 9; a document-less group probed through
 `s0`, integer and `"first"` levels, `detect(missing_ok=True)`, `index_box`; funlib keys on
@@ -1200,9 +1211,9 @@ store builders in `conftest.py` aside; no wording pins; no `/nrs`; no cluster.
 |---|---|---|---|
 | cellmap-flow `image_data_interface.py` + `io/` | world | per its session: `io/paths`, `io/store`, `io/metadata` (ArrayMeta, `snap_integral`, `regularize_offset`, the unit table), `io/multiscale` (`select_level`), `io/geometry` (`Box`), `io/source` (`read_padded`), `io/resample` (`Resampling`), and `io/ome`'s reading half | 77 import sites on `main` at 02fa82e3 (18 of `image_data_interface`, 14 `io.geometry`, 12 `io.metadata`, 11 `io.ome`, 10 the package, 4 `io.source`, 4 `io.multiscale`, 2 `io.store`, 1 `io.resample`, 1 `io.paths`); none in `web/test/fixtures` or `web/build`. `io/*` becomes re-exports for one release. Stays: the input chain (`process_chain`, `apply_norms`, `LazyNormalization`, `with_input_norms`, `norms_to_apply`), `legacy_meta` (deprecated; `viewer/bootstrap.py` still reads it), the deprecated `output_voxel_size` and `custom_fill_value`, the mismatch warning texts, and `io/ome`'s writer half until a v2 writer. `ImageDataInterface` becomes a `WorldArray` subclass setting `padding="edge"`, `on_mismatch="relabel"` and its label heuristic, and applying the chain at read time. Own branch into cellmap-flow's `consolidate` after its wave A; `tests/utils/test_io_placement.py` kept for parity until done |
 | cellmap-analyze `util/image_data_interface.py` and the read side of `zarr_io.py`, `voxel_size_utils.py`, `io_util.py`, `precomputed_io.py` | world, through a local subclass | `read_with_retries` (per-handle tunable timeout), `return_valid_mask`, the `"edge"` and uint64-sentinel fills, `concurrency_limit` as a per-worker context, `target_voxel_size` (= `voxel_size` with `level_mode="floor"`) and `output_voxel_size` (= `on_mismatch="resample"`); read-side code to absorb: `_detect_zarr_driver`, `open_ds_tensorstore`, `io_util`'s path and kvstore helpers, `precomputed_io`, `voxel_size_utils` (`get_multiscales` with NGFF 0.5's `ome` nesting, `_select_ome_dataset` by path name, `_read_parent_attrs`, the PR #87 corner acceptance), `zarr_io.resolve_scale_path` and `_read_voxel_size_offset` | **Not an import swap.** cellmap-analyze works in an integer-scaled frame: `voxel_size`, `roi`, `chunk_shape` and `output_voxel_size` are `Coordinate`s in nm times `voxel_size_scale_factor` (62, 21, 7 and 22 sites; `rescale_to_factor` 10 sites). Its IDI is also the write handle: about 17 sites write `output_idi.ds[block.write_roi] = data` on a zarr-python array opened `r+`. So it keeps a local subclass that owns the scaled frame (built from `corner`, `voxel_size` and `shape`, choosing a factor that makes the corner whole), the zarr-python `.ds` writer, the `chunk_shape` override (block size, not storage chunk) and the fill value, and delegates `to_ndarray_ts(roi)` (34 sites) to `read()` after dividing the box by the factor. Drop `to_ndarray_ds`; `interpolation_order` is never passed. Resampled reads change bytes (Behaviour 4), so parity is for unresampled reads only. Uses dask with its own block bookkeeping, not daisy; funlib.geometry is its only funlib dependency |
-| mesh-n-bone `util/image_data_interface.py` + the metadata half of `zarr_io.py` | world (functions) | `capped_context` and its spec, the size-and-locality timeout rule, remote detection, the `info`-in-parent probe, and `zarr_io`'s metadata resolution | `open_ds_tensorstore`, `read_with_retries`, `to_ndarray_tensorstore` kept as module functions with their exact current semantics (`index = (p - translation) / voxel_size`, no half-voxel term) for one release; `swap_axes` disappears because the package always returns C order; funlib `offset` and precomputed `voxel_offset` start being read as corners, COSEM `translate` is read, and `downsamplingFactors` levels gain the BDV shift: outputs move on those inputs (Open question 2); its session wants the change and no package-side flag |
+| mesh-n-bone `util/image_data_interface.py` + the metadata half of `zarr_io.py` | world (functions) | `capped_context` and its spec, the size-and-locality timeout rule, remote detection, the `info`-in-parent probe, and `zarr_io`'s metadata resolution | `open_ds_tensorstore`, `read_with_retries`, `to_ndarray_tensorstore` kept as module functions with their exact current semantics (`index = (p - translation) / voxel_size`, no half-voxel term) for one release; `swap_axes` disappears because the package always returns C order; funlib `offset` and precomputed `voxel_offset` start being read as corners, COSEM `translate` is read, and `downsamplingFactors` levels gain the BDV shift: outputs move on those inputs (Open question 1); its session wants the change and no package-side flag |
 | chunkmirage `sources/tensorstore_source.py` | index | access fallbacks, metadata retries, probe order, `corner_to_centre`, the N5 precedence rules, compressor cleaning, `shared_context`, the conformance tests | a thin adapter `ArrayMeta -> ArrayInfo`; CF packing and xarray coordinates layered from `attrs`, `group_attrs` and `parent`; planned, not optional: until then two Python parsers encode the half-voxel rule |
-| CineMap `slice_loader.py` | index | zarr v2 `checksum` tolerance | optional: open and metadata through the package, the oblique gather on `.ts` and `chunks_covering`; its `extent_nm()` is half a voxel off from Neuroglancer (Open question 3) |
+| CineMap `slice_loader.py` | index | zarr v2 `checksum` tolerance | optional: open and metadata through the package, the oblique gather on `.ts` and `chunks_covering`; its `extent_nm()` is half a voxel off from Neuroglancer (Open question 2) |
 | liconn-err `dataset.py` | index | nothing new | optional: zarr3 and N5 opens and pyramid factors; affines stay |
 | registration-station | index | nothing new | optional: metadata and slab reads; writes stay |
 | salamander scripts, c-elegans generators | world | nothing new | optional: replace hand-parsed OME multiscales; both compute camera or extent positions from the translation as a corner today |
@@ -1307,6 +1318,11 @@ over funlib geometry, by this spec's own assignment.
 3. **Listing-off S3 buckets.** The probing rule in Conventions 5 is written from
    chunkmirage's description of the gotcha and tested offline with a fake store, not against
    a real bucket with listing disabled. One network test before 0.1.0 may change the rule.
+   Measured 2026-12-11 on s3.janelia.org (`fib-sem-technology`, chunkmirage's curl): every
+   missing key and every listing answers 403. The probe rule held; the documents read
+   after it did not, which 0.10.4 reads the same way. Still open: a chunk never written
+   on such a bucket fails the read (tensorstore reads only a 404 as missing); no sparse
+   volume on one is known.
 4. **The network test** against a non-integer-voxel OpenOrganelle volume (Tests) is not yet
    written; it needs the dataset chosen from the catalog.
 5. **Legacy attributes on new outputs.** Resolved 2026-10-23: nobody needs them, so there

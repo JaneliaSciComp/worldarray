@@ -365,7 +365,7 @@ def _assemble(
         found = _precomputed(node.docs["info"], scale_index or 0, ndim)
     elif node.format == "n5":
         attrs = node.docs.get("attributes.json", {})
-        group_attrs = (Location(up).read_json("attributes.json") or {}) if up else {}
+        group_attrs = (Location(up, let_in=True).read_json("attributes.json") or {}) if up else {}
         found = _n5(attrs, group_attrs, node, ndim)
     else:
         attrs, group_attrs = _zarr_attrs(node, up)
@@ -447,16 +447,18 @@ def _zarr_attrs(node: Node, up: str | None) -> tuple[dict, dict]:
         attrs = node.docs["zarr.json"].get("attributes", {}) or {}
     else:
         attrs = node.location.read_json(".zattrs") or {}
-    return attrs, _group_attrs_at(up, node.format)
+    return attrs, _group_attrs_at(up, node.format, let_in=True)
 
 
-def _group_attrs_at(path: str | None, fmt: str) -> dict:
+def _group_attrs_at(path: str | None, fmt: str, let_in: bool = False) -> dict:
     """A group's user attributes. zarr groups are read in both formats, because a zarr v3
     array inside a v2 group whose ``.zattrs`` holds the OME multiscales (cellmap-analyze
-    writes these) is a layout in the wild; the array's own format wins where both exist."""
+    writes these) is a layout in the wild; the array's own format wins where both exist.
+    ``let_in`` for an array's own group (``Location``); an ancestor further up that refuses
+    is no group, and the walk up stops there."""
     if path is None:
         return {}
-    loc = Location(path)
+    loc = Location(path, let_in=let_in)
     if fmt == "n5":
         return loc.read_json("attributes.json") or {}
     docs = loc.read_many(("zarr.json", ".zattrs"))
