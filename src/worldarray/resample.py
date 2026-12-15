@@ -137,8 +137,9 @@ def apply_axis(block: np.ndarray, axis: int, plan: AxisPlan) -> np.ndarray:
             and np.all(stop > start)
             and start[0] == 0
             and stop[-1] == block.shape[axis]
-        ):  # the blocks tile the read: one pass, no cumulative sum
-            sums = np.add.reduceat(block, start, axis=axis, dtype=np.float64)
+            and np.all((stop - start)[1:-1] == (stop - start).max())
+        ):  # the blocks tile the read, one length between the ends: strided sums
+            sums = _tiled_sums(block, axis, stop - start)
             count = (stop - start).reshape([-1 if a == axis else 1 for a in range(block.ndim)])
             return sums / count
         cs = np.cumsum(block.astype(np.float64), axis=axis)
@@ -151,6 +152,33 @@ def apply_axis(block: np.ndarray, axis: int, plan: AxisPlan) -> np.ndarray:
         )
         return (np.take(cs, stop, axis=axis) - np.take(cs, start, axis=axis)) / count
     raise ValueError(plan.kind)
+
+
+def _tiled_sums(block: np.ndarray, axis: int, counts: np.ndarray) -> np.ndarray:
+    """Float64 sums of the consecutive runs of ``counts`` voxels that tile ``block`` along
+    ``axis``: the runs between the first and the last are one length ``f``, summed as ``f``
+    strided slices added in turn (the order ``reduceat`` adds them in, at a fifth of its
+    time on a 2x mean), and a first or last run cut short by the data's end is summed
+    alone."""
+
+    def part(lo, hi, step=None):
+        return block[(slice(None),) * axis + (slice(lo, hi, step),)]
+
+    f = int(counts.max())
+    lead = int(counts[0]) if counts[0] < f else 0
+    full = int(np.count_nonzero(counts == f))
+    end = lead + full * f
+    parts = []
+    if lead:
+        parts.append(part(0, lead).sum(axis=axis, keepdims=True, dtype=np.float64))
+    if full:
+        sums = part(lead, end, f).astype(np.float64)
+        for k in range(1, f):
+            sums += part(lead + k, end, f)
+        parts.append(sums)
+    if end < block.shape[axis]:
+        parts.append(part(end, None).sum(axis=axis, keepdims=True, dtype=np.float64))
+    return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=axis)
 
 
 def target_range(n: int, s: float, t: float, origin: float = 0.0) -> tuple[int, int]:

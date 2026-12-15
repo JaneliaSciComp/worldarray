@@ -680,7 +680,12 @@ this document and that one differ, fix one of them.
    Measured on a 4 MiB block with the page cache warm, `read_index` and `read` cost 0.1 to
    0.2 ms over a raw tensorstore read, about half of what the reader they replace cost
    (Tests: the benchmark script in the trial notes, not part of the suite). Block means over
-   blocks that tile the read are one `reduceat` pass.
+   blocks that tile the read add each block's `f` strided slices in turn, in float64, one
+   axis at a time, the order `reduceat` adds them in (0.10.5: `reduceat` took 1.3 s of a
+   2.3 s read of 178³ voxels at twice the stored voxel size, cellmap-flow's finetuning on a
+   volume with only s0; the strided sums take 0.3 s and give the same values, bit for bit
+   for integer and float32 data, within an ulp for float64). The rest of such a read is
+   fetching the 8 times as many stored voxels, which only a coarser level saves.
 
 5. **No dtype heuristic.** The package never decides that an array holds labels. `method`
    defaults to `"nearest"`, which invents no values and is correct for labels and acceptable

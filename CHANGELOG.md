@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.5 (2026-12-15)
+
+A faster block mean. No placement change, no unit table change, and no default changes.
+
+- A `read` at a whole multiple of the stored voxel size (`"linear"`, the block mean) sums
+  each block's strided slices instead of calling `np.add.reduceat`: on cellmap-flow's
+  finetuning reads (178³ voxels at 16 nm from an 8 nm volume with no coarser level, on
+  s3.janelia.org) the mean went from 1.3 s to 0.3 s and the read from 2.3 s to 1.2 s.
+  The values are the same, bit for bit for integer and float32 data and within an ulp for
+  float64. Most of the rest is fetching the 8 nm data, which only a 16 nm level saves.
+
 ## 0.10.4 (2026-12-11)
 
 Buckets with listing off. No placement change, no unit table change, and no default changes.
