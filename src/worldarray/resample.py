@@ -125,40 +125,47 @@ def apply_axis(block: np.ndarray, axis: int, plan: AxisPlan) -> np.ndarray:
         lower = np.clip(plan.lower - plan.lo, 0, last)
         upper = np.clip(plan.lower + 1 - plan.lo, 0, last)
         w = plan.weight.reshape([-1 if a == axis else 1 for a in range(block.ndim)])
-        lo_v = np.take(block, lower, axis=axis).astype(np.float64)
-        hi_v = np.take(block, upper, axis=axis).astype(np.float64)
-        return lo_v * (1 - w) + hi_v * w
+        lo_v = np.take(block, lower, axis=axis).astype(np.float64, copy=False)
+        hi_v = np.take(block, upper, axis=axis).astype(np.float64, copy=False)
+        lo_v *= 1 - w  # in place: the takes are copies, and two fewer temporaries
+        hi_v *= w
+        lo_v += hi_v
+        return lo_v
     if plan.kind == "mean":
-        start = np.clip(plan.start - plan.lo, 0, block.shape[axis])
-        stop = np.clip(plan.stop - plan.lo, 0, block.shape[axis])
-        if (
-            start.size
-            and np.all(stop[:-1] == start[1:])
-            and np.all(stop > start)
-            and start[0] == 0
-            and stop[-1] == block.shape[axis]
-            and np.all((stop - start)[1:-1] == (stop - start).max())
-        ):  # the blocks tile the read, one length between the ends: strided sums
-            sums = _tiled_sums(block, axis, stop - start)
-            count = (stop - start).reshape([-1 if a == axis else 1 for a in range(block.ndim)])
-            return sums / count
-        cs = np.cumsum(block.astype(np.float64), axis=axis)
-        zero = np.zeros_like(np.take(cs, [0], axis=axis))
-        cs = np.concatenate([zero, cs], axis=axis)
-        start = np.clip(plan.start - plan.lo, 0, block.shape[axis])
-        stop = np.clip(plan.stop - plan.lo, 0, block.shape[axis])
-        count = np.maximum(stop - start, 1).reshape(
-            [-1 if a == axis else 1 for a in range(block.ndim)]
-        )
-        return (np.take(cs, stop, axis=axis) - np.take(cs, start, axis=axis)) / count
+        # integer data is summed as integers, which is exact and narrower than float64
+        width = _sum_dtype(block.dtype, int(np.max(plan.stop - plan.start, initial=1)))
+        sums, count = block_sums(block, axis, plan, width or np.float64)
+        return sums / count.reshape([-1 if a == axis else 1 for a in range(block.ndim)])
     raise ValueError(plan.kind)
 
 
-def _tiled_sums(block: np.ndarray, axis: int, counts: np.ndarray) -> np.ndarray:
-    """Float64 sums of the consecutive runs of ``counts`` voxels that tile ``block`` along
-    ``axis``: the runs between the first and the last are one length ``f``, summed as ``f``
-    strided slices added in turn (the order ``reduceat`` adds them in, at a fifth of its
-    time on a 2x mean), and a first or last run cut short by the data's end is summed
+def block_sums(
+    block: np.ndarray, axis: int, plan: AxisPlan, dtype
+) -> tuple[np.ndarray, np.ndarray]:
+    """For a mean plan, each target voxel's block summed along ``axis`` as ``dtype``, and its
+    count of voxels (1 for a block that holds none, whose sum is 0). The blocks that hold
+    data tile the read, one length between a first and a last cut short by the data's end,
+    so each is summed once (``_tiled_sums``) and a target voxel takes its block's sum: one
+    of its own for a read inside the data, the nearest one's past it under edge padding."""
+    n = block.shape[axis]
+    start = np.clip(plan.start - plan.lo, 0, n)
+    stop = np.clip(plan.stop - plan.lo, 0, n)
+    held = stop > start
+    tiles = np.unique(start[held])
+    sums = _tiled_sums(block, axis, np.diff(np.append(tiles, n)), dtype)
+    if not held.all() or tiles.size != start.size:
+        which = np.searchsorted(tiles, start)
+        sums = np.take(sums, np.minimum(which, tiles.size - 1), axis=axis)
+        if not held.all():
+            sums[(slice(None),) * axis + (~held,)] = 0
+    return sums, np.maximum(stop - start, 1)
+
+
+def _tiled_sums(block: np.ndarray, axis: int, counts: np.ndarray, dtype) -> np.ndarray:
+    """Sums, as ``dtype``, of the consecutive runs of ``counts`` voxels that tile ``block``
+    along ``axis``: the runs between the first and the last are one length ``f``, summed as
+    ``f`` strided slices added in turn (the order ``reduceat`` adds them in, at a fifth of
+    its time on a 2x mean), and a first or last run cut short by the data's end is summed
     alone."""
 
     def part(lo, hi, step=None):
@@ -170,15 +177,41 @@ def _tiled_sums(block: np.ndarray, axis: int, counts: np.ndarray) -> np.ndarray:
     end = lead + full * f
     parts = []
     if lead:
-        parts.append(part(0, lead).sum(axis=axis, keepdims=True, dtype=np.float64))
+        parts.append(part(0, lead).sum(axis=axis, keepdims=True, dtype=dtype))
     if full:
-        sums = part(lead, end, f).astype(np.float64)
+        sums = part(lead, end, f).astype(dtype)
         for k in range(1, f):
             sums += part(lead + k, end, f)
         parts.append(sums)
     if end < block.shape[axis]:
-        parts.append(part(end, None).sum(axis=axis, keepdims=True, dtype=np.float64))
+        parts.append(part(end, None).sum(axis=axis, keepdims=True, dtype=dtype))
     return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=axis)
+
+
+def _sum_dtype(dtype: np.dtype, count: int) -> np.dtype | None:
+    """The narrowest integer dtype holding any sum of ``count`` values of integer ``dtype``;
+    None for other data, or when 64 bits are too few."""
+    if dtype.kind not in "bui":
+        return None
+    bits = (1 if dtype.kind == "b" else dtype.itemsize * 8) + (max(count, 1) - 1).bit_length()
+    for width in (16, 32, 64):
+        if bits <= width:
+            return np.dtype(f"{'i' if dtype.kind == 'i' else 'u'}{width // 8}")
+    return None
+
+
+def _exact_sum_dtype(dtype: np.dtype, plans: Sequence[AxisPlan]) -> np.dtype | None:
+    """``_sum_dtype`` for block sums over every one of the mean ``plans`` at once, when
+    every block's count is a power of two, so that dividing the sums once gives exactly
+    what a float64 mean taken axis by axis gives (halves, quarters and eighths are exact);
+    else None, and the means are taken axis by axis."""
+    total = 1
+    for plan in plans:
+        counts = np.maximum(plan.stop - plan.start, 1)
+        if np.any(counts & (counts - 1)):
+            return None
+        total *= int(counts.max())
+    return _sum_dtype(dtype, total) if plans else None
 
 
 def target_range(n: int, s: float, t: float, origin: float = 0.0) -> tuple[int, int]:
@@ -251,8 +284,17 @@ def resample(
     block = read_index(read_begin, read_end, padding)
     out_dtype = block.dtype if block.dtype != dtype else dtype
     out = block
+    means = [a for a in plans if plans[a].kind == "mean"]
+    exact = _exact_sum_dtype(block.dtype, [plans[a] for a in means])
+    if exact is not None:  # integer sums over every mean axis, divided once
+        count = np.ones((1,) * ndim)
+        for axis in means:
+            out, n = block_sums(out, axis, plans[axis], exact)
+            count = count * n.reshape([-1 if a == axis else 1 for a in range(ndim)])
+        out = out / count
     for axis in sorted(plans, key=lambda a: plans[a].kind != "mean"):
-        out = apply_axis(out, axis, plans[axis])
+        if exact is None or axis not in means:
+            out = apply_axis(out, axis, plans[axis])
     if np.issubdtype(out_dtype, np.integer) or np.issubdtype(out_dtype, np.bool_):
         out = np.rint(out) if out.dtype.kind == "f" else out
         if np.issubdtype(out_dtype, np.integer):

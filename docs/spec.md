@@ -680,11 +680,21 @@ this document and that one differ, fix one of them.
    Measured on a 4 MiB block with the page cache warm, `read_index` and `read` cost 0.1 to
    0.2 ms over a raw tensorstore read, about half of what the reader they replace cost
    (Tests: the benchmark script in the trial notes, not part of the suite). Block means over
-   blocks that tile the read add each block's `f` strided slices in turn, in float64, one
-   axis at a time, the order `reduceat` adds them in (0.10.5: `reduceat` took 1.3 s of a
-   2.3 s read of 178³ voxels at twice the stored voxel size, cellmap-flow's finetuning on a
-   volume with only s0; the strided sums take 0.3 s and give the same values, bit for bit
-   for integer and float32 data, within an ulp for float64). The rest of such a read is
+   the blocks that hold data add each block's `f` strided slices in turn, one axis at a
+   time, each block summed once: a target voxel past the data takes its nearest block's
+   (edge padding) or the fill. Integer data is summed as integers, the narrowest that hold
+   the sums, and divided once over every mean axis when each block's count is a power of
+   two, where that is exactly the float64 mean taken axis by axis; other data and other
+   counts are summed and divided axis by axis, in float64 for other data. Linear
+   interpolation weights its two neighbours in place (0.10.5: `reduceat` took 1.3 s of a
+   2.3 s read of 178³ voxels at twice the stored voxel size, cellmap-flow's finetuning on
+   a volume with only s0, and a read reaching past the data took a cumulative sum over the
+   whole block, 1.4 s; both now take under 0.2 s, a 4x mean 0.5 s where it took 12 s, and
+   interpolation two thirds of what it took. Values are the same, but for a read reaching
+   past the data: the cumulative sum's rounding moved an integer mean at a tie by one in
+   32 voxels of 15552 small reads compared, each now the exactly rounded mean and equal to
+   the same voxel read from inside, as Behaviour 4 says, and a float mean there differs in
+   its last digits). The rest of such a read is
    fetching the 8 times as many stored voxels, which only a coarser level saves.
 
 5. **No dtype heuristic.** The package never decides that an array holds labels. `method`

@@ -2,14 +2,24 @@
 
 ## 0.10.5 (2026-12-15)
 
-A faster block mean. No placement change, no unit table change, and no default changes.
+Faster resampled reads. No placement change, no unit table change, and no default changes.
 
 - A `read` at a whole multiple of the stored voxel size (`"linear"`, the block mean) sums
-  each block's strided slices instead of calling `np.add.reduceat`: on cellmap-flow's
-  finetuning reads (178³ voxels at 16 nm from an 8 nm volume with no coarser level, on
-  s3.janelia.org) the mean went from 1.3 s to 0.3 s and the read from 2.3 s to 1.2 s.
-  The values are the same, bit for bit for integer and float32 data and within an ulp for
-  float64. Most of the rest is fetching the 8 nm data, which only a 16 nm level saves.
+  each block's strided slices, integer data as integers, instead of calling
+  `np.add.reduceat`. For 178³ voxels out: a 2x mean of uint8 takes 0.17 s where it took
+  1.6 s, a 4x mean 0.5 s where it took 12 s, a 3x mean 0.7 s where it took 3.4 s, and a 2x
+  mean of float32 0.45 s where it took 1.7 s. On cellmap-flow's finetuning reads (16 nm
+  from an 8 nm volume with no coarser level, on s3.janelia.org) a patch went from 2.3 s to
+  about 1 s, the rest being the fetch of the 8 nm data, which only a 16 nm level saves.
+- A block mean whose box reaches past the data (edge padding or a fill) sums each block
+  once, as a read inside the data does, instead of a cumulative sum over the whole block:
+  0.18 s where it took 1.4 s.
+- Linear interpolation (a voxel size that is not a whole multiple, and upsampling) takes
+  two thirds of the time, by weighting its two neighbours in place.
+- Values are unchanged, with one exception. For a read reaching past the data, the
+  cumulative sum's rounding could move an integer mean at a tie by one (32 voxels in
+  15552 small reads compared), and a float mean in its last digits; such a voxel is now
+  the exactly rounded mean, the value the same voxel has when read from inside the data.
 
 ## 0.10.4 (2026-12-11)
 
