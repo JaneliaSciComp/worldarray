@@ -1333,7 +1333,7 @@ over funlib geometry, by this spec's own assignment.
 3. **Listing-off S3 buckets.** The probing rule in Conventions 5 is written from
    chunkmirage's description of the gotcha and tested offline with a fake store, not against
    a real bucket with listing disabled. One network test before 0.1.0 may change the rule.
-   Measured 2026-12-11 on s3.janelia.org (`fib-sem-technology`, chunkmirage's curl): every
+   Measured 2026-12-11 on s3.janelia.org (chunkmirage's curl): every
    missing key and every listing answers 403. The probe rule held; the documents read
    after it did not, which 0.10.4 reads the same way. Still open: a chunk never written
    on such a bucket fails the read (tensorstore reads only a 404 as missing); no sparse
