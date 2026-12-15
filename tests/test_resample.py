@@ -139,6 +139,33 @@ def test_partial_block_mean_and_edge_fill(tmp_path):
         ((0, 0, 0), (48, 16, 16)), voxel_size=(8, 8, 8), method="nearest", padding="edge"
     )
     assert list(near[:, 0, 0]) == pytest.approx([1, 3, 5, 6, 6, 6])
+    # a read of exactly the data: its last block cut short, or with the grid anchored one
+    # voxel before the data its first; the blocks tile the read, summed without the fallback
+    assert list(vol.read(((0, 0, 0), (32, 16, 16)), voxel_size=(8, 8, 8))[:, 0, 0]) == [
+        0.5,
+        2.5,
+        4.5,
+        6.0,
+    ]
+    shifted = vol.read(((-4, 0, 0), (28, 16, 16)), voxel_size=(8, 8, 8), anchor=(-4, 0, 0))
+    assert list(shifted[:, 0, 0]) == [0.0, 1.5, 3.5, 5.5]
+
+
+def test_an_integer_block_mean_past_the_data_agrees_with_one_inside_it(tmp_path):
+    data = np.random.default_rng(0).integers(0, 256, (12, 12, 12)).astype("uint8")
+    group = tmp_path / "noise.zarr"
+    write_zarr2_group(group, ome_multiscales("zyx", [("s0", (4, 4, 4), (2, 2, 2))]))
+    write_zarr2(group / "s0", data)
+    vol = wa.open(str(group / "s0"), method="linear")
+    for f in (2, 3, 4):
+        n = 12 // f
+        blocks = data.reshape(n, f, n, f, n, f).astype(float).mean(axis=(1, 3, 5))
+        inside = vol.read(((0, 0, 0), (48, 48, 48)), voxel_size=(4 * f,) * 3)
+        np.testing.assert_array_equal(inside, np.rint(blocks).astype("uint8"))
+        box = ((-4 * f, 0, 0), (48 + 8 * f, 48, 48))
+        np.testing.assert_array_equal(vol.read(box, voxel_size=(4 * f,) * 3)[1:-2], inside)
+        edge = vol.read(box, voxel_size=(4 * f,) * 3, padding="edge")
+        np.testing.assert_array_equal(edge, inside[[0, *range(n), n - 1, n - 1]])
 
 
 def test_read_onto_reads_another_grids_voxels(tmp_path):

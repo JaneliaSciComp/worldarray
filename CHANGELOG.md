@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.5 (2026-12-15)
+
+Faster resampled reads. No placement change, no unit table change, and no default changes.
+
+- A `read` at a whole multiple of the stored voxel size (`"linear"`, the block mean) sums
+  each block's strided slices, integer data as integers, instead of calling
+  `np.add.reduceat`. For 178³ voxels out: a 2x mean of uint8 takes 0.17 s where it took
+  1.6 s, a 4x mean 0.5 s where it took 12 s, a 3x mean 0.7 s where it took 3.4 s, and a 2x
+  mean of float32 0.45 s where it took 1.7 s. On cellmap-flow's finetuning reads (16 nm
+  from an 8 nm volume with no coarser level, on s3.janelia.org) a patch went from 2.3 s to
+  about 1 s, the rest being the fetch of the 8 nm data, which only a 16 nm level saves.
+- A block mean whose box reaches past the data (edge padding or a fill) sums each block
+  once, as a read inside the data does, instead of a cumulative sum over the whole block:
+  0.18 s where it took 1.4 s.
+- Linear interpolation (a voxel size that is not a whole multiple, and upsampling) takes
+  two thirds of the time, by weighting its two neighbours in place.
+- Values are unchanged, with one exception. For a read reaching past the data, the
+  cumulative sum's rounding could move an integer mean at a tie by one (32 voxels in
+  15552 small reads compared), and a float mean in its last digits; such a voxel is now
+  the exactly rounded mean, the value the same voxel has when read from inside the data.
+
 ## 0.10.4 (2026-12-11)
 
 Buckets with listing off. No placement change, no unit table change, and no default changes.
@@ -8,8 +29,7 @@ Buckets with listing off. No placement change, no unit table change, and no defa
   buckets do with listing off, opens: once the probe has got in, the documents read after
   it (the array's `.zattrs`, its group's documents) count a refusal as missing, as the
   probe's own keys already did. Before, an OME 0.4 level there, which has no `.zattrs`,
-  failed to open with the bucket's `PERMISSION_DENIED` (chunkmirage, on
-  `fib-sem-technology/FIBSEM/ext_jrc_aphid_salivary_1_inpainting/raw.zarr`). A path with
+  failed to open with the bucket's `PERMISSION_DENIED` (chunkmirage). A path with
   nothing there still raises the refusal, and a chunk never written on such a bucket still
   fails the read: tensorstore reads only a 404 as a missing chunk.
 
